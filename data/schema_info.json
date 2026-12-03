@@ -1,0 +1,137 @@
+{
+  "database": "retail",
+  "dialect": "MySQL 8",
+  "description": "Base de datos de una cadena minorista (SafeMart) con tiendas físicas y una tienda online. Contiene clientes, productos, tiendas, pedidos y líneas de pedido de 2023 y 2024.",
+  "tables": {
+    "customers": {
+      "description": "Clientes registrados.",
+      "columns": [
+        {"name": "customer_id", "type": "INT", "key": "PK", "description": "Identificador único del cliente"},
+        {"name": "first_name", "type": "VARCHAR", "description": "Nombre"},
+        {"name": "last_name", "type": "VARCHAR", "description": "Apellido"},
+        {"name": "email", "type": "VARCHAR", "description": "Correo electrónico (único)"},
+        {"name": "city", "type": "VARCHAR", "description": "Ciudad de residencia", "values": ["Madrid", "Barcelona", "Ciudad de México", "Guadalajara", "Bogotá", "Medellín", "Lima", "Santiago", "Buenos Aires", "Quito"]},
+        {"name": "country", "type": "VARCHAR", "description": "País de residencia", "values": ["España", "México", "Colombia", "Perú", "Chile", "Argentina", "Ecuador"]},
+        {"name": "segment", "type": "VARCHAR", "description": "Segmento comercial", "values": ["Consumidor", "Pyme", "Corporativo"]},
+        {"name": "signup_date", "type": "DATE", "description": "Fecha de alta"}
+      ]
+    },
+    "stores": {
+      "description": "Tiendas de la cadena (7 físicas y 1 online).",
+      "columns": [
+        {"name": "store_id", "type": "INT", "key": "PK", "description": "Identificador de la tienda"},
+        {"name": "store_name", "type": "VARCHAR", "description": "Nombre de la tienda, p. ej. 'SafeMart Centro'"},
+        {"name": "city", "type": "VARCHAR", "description": "Ciudad de la tienda ('Online' para la tienda web)"},
+        {"name": "region", "type": "VARCHAR", "description": "Región comercial", "values": ["Centro", "Norte", "Sur", "Este", "Oeste", "Online"]},
+        {"name": "store_type", "type": "VARCHAR", "description": "Tipo de tienda", "values": ["fisica", "online"]}
+      ]
+    },
+    "products": {
+      "description": "Catálogo de productos.",
+      "columns": [
+        {"name": "product_id", "type": "INT", "key": "PK", "description": "Identificador del producto"},
+        {"name": "product_name", "type": "VARCHAR", "description": "Nombre del producto (incluye la marca)"},
+        {"name": "category", "type": "VARCHAR", "description": "Categoría", "values": ["Electrónica", "Hogar", "Ropa", "Deportes", "Alimentos", "Juguetes", "Belleza"]},
+        {"name": "brand", "type": "VARCHAR", "description": "Marca"},
+        {"name": "unit_price", "type": "DECIMAL(10,2)", "description": "Precio de venta actual por unidad"},
+        {"name": "unit_cost", "type": "DECIMAL(10,2)", "description": "Coste unitario para la tienda"},
+        {"name": "stock", "type": "INT", "description": "Unidades disponibles en inventario"}
+      ]
+    },
+    "orders": {
+      "description": "Cabecera de pedidos (un pedido por compra).",
+      "columns": [
+        {"name": "order_id", "type": "INT", "key": "PK", "description": "Identificador del pedido"},
+        {"name": "customer_id", "type": "INT", "key": "FK -> customers.customer_id", "description": "Cliente que compra"},
+        {"name": "store_id", "type": "INT", "key": "FK -> stores.store_id", "description": "Tienda donde se hizo el pedido"},
+        {"name": "order_date", "type": "DATE", "description": "Fecha del pedido (de 2023-01-01 a 2024-12-31)"},
+        {"name": "status", "type": "VARCHAR", "description": "Estado del pedido", "values": ["completado", "cancelado", "devuelto", "pendiente"]},
+        {"name": "channel", "type": "VARCHAR", "description": "Canal de venta", "values": ["tienda", "online"]}
+      ]
+    },
+    "order_items": {
+      "description": "Líneas de cada pedido (productos comprados).",
+      "columns": [
+        {"name": "order_item_id", "type": "INT", "key": "PK", "description": "Identificador de la línea"},
+        {"name": "order_id", "type": "INT", "key": "FK -> orders.order_id", "description": "Pedido al que pertenece"},
+        {"name": "product_id", "type": "INT", "key": "FK -> products.product_id", "description": "Producto vendido"},
+        {"name": "quantity", "type": "INT", "description": "Unidades vendidas"},
+        {"name": "unit_price", "type": "DECIMAL(10,2)", "description": "Precio unitario aplicado en la venta"},
+        {"name": "discount", "type": "DECIMAL(4,2)", "description": "Descuento como fracción entre 0 y 1 (0.10 = 10 %)"}
+      ]
+    }
+  },
+  "relationships": [
+    "orders.customer_id -> customers.customer_id (un cliente tiene muchos pedidos)",
+    "orders.store_id -> stores.store_id (una tienda tiene muchos pedidos)",
+    "order_items.order_id -> orders.order_id (un pedido tiene muchas líneas)",
+    "order_items.product_id -> products.product_id (un producto aparece en muchas líneas)"
+  ],
+  "business_rules": [
+    "Ingresos o ventas = SUM(order_items.quantity * order_items.unit_price * (1 - order_items.discount)).",
+    "Para ingresos, ventas, gasto o ticket promedio usa solo pedidos con orders.status = 'completado', salvo que se pida otra cosa.",
+    "Para contar pedidos se incluyen todos los estados, salvo que la pregunta filtre por estado.",
+    "Margen = SUM(order_items.quantity * (order_items.unit_price * (1 - order_items.discount) - products.unit_cost)).",
+    "Las fechas son de tipo DATE: usa YEAR(order_date) para el año, MONTH(order_date) para el mes y DATE_FORMAT(order_date, '%Y-%m') para año-mes.",
+    "Los datos son históricos y terminan el 2024-12-31. Expresiones relativas como 'último mes', 'este mes', 'este año', 'reciente' o 'últimos N días' se calculan respecto a la fecha más reciente con datos, (SELECT MAX(order_date) FROM orders), nunca con CURDATE(), NOW() ni CURRENT_DATE.",
+    "Las comparaciones de texto no distinguen mayúsculas ni acentos (collation utf8mb4_0900_ai_ci), pero usa los valores tal como se listan."
+  ],
+  "few_shot_examples": [
+    {
+      "question": "¿Cuántos productos hay en cada categoría?",
+      "reasoning": "Solo necesito la tabla products, agrupar por category y contar.",
+      "sql": "SELECT category, COUNT(*) AS num_productos FROM products GROUP BY category ORDER BY num_productos DESC;"
+    },
+    {
+      "question": "¿Cuál fue el ingreso total por mes en 2024?",
+      "reasoning": "Uno orders con order_items, filtro pedidos completados de 2024 con YEAR(), agrupo por mes con DATE_FORMAT y sumo cantidad * precio * (1 - descuento).",
+      "sql": "SELECT DATE_FORMAT(o.order_date, '%Y-%m') AS mes, ROUND(SUM(oi.quantity * oi.unit_price * (1 - oi.discount)), 2) AS ingresos FROM orders o JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status = 'completado' AND YEAR(o.order_date) = 2024 GROUP BY mes ORDER BY mes;"
+    },
+    {
+      "question": "¿Qué producto fue el más vendido el último mes?",
+      "reasoning": "Los datos son históricos, así que 'último mes' es el último mes con pedidos: lo obtengo con DATE_FORMAT(MAX(order_date), '%Y-%m') en una subconsulta, no con CURDATE(). Sumo unidades de pedidos completados de ese mes por producto.",
+      "sql": "SELECT p.product_name, SUM(oi.quantity) AS unidades FROM order_items oi JOIN orders o ON o.order_id = oi.order_id JOIN products p ON p.product_id = oi.product_id WHERE o.status = 'completado' AND DATE_FORMAT(o.order_date, '%Y-%m') = (SELECT DATE_FORMAT(MAX(order_date), '%Y-%m') FROM orders) GROUP BY p.product_id, p.product_name ORDER BY unidades DESC LIMIT 1;"
+    },
+    {
+      "question": "¿Qué 3 productos se han vendido más en unidades?",
+      "reasoning": "Uno order_items con products y orders, sumo quantity de pedidos completados por producto y ordeno de mayor a menor.",
+      "sql": "SELECT p.product_name, SUM(oi.quantity) AS unidades FROM order_items oi JOIN products p ON p.product_id = oi.product_id JOIN orders o ON o.order_id = oi.order_id WHERE o.status = 'completado' GROUP BY p.product_id, p.product_name ORDER BY unidades DESC LIMIT 3;"
+    },
+    {
+      "question": "¿Cuál es el ticket promedio por pedido completado?",
+      "reasoning": "Primero calculo el total de cada pedido completado en una subconsulta (con alias obligatorio en MySQL) y después hago el promedio.",
+      "sql": "SELECT ROUND(AVG(t.total_pedido), 2) AS ticket_promedio FROM (SELECT o.order_id, SUM(oi.quantity * oi.unit_price * (1 - oi.discount)) AS total_pedido FROM orders o JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status = 'completado' GROUP BY o.order_id) AS t;"
+    },
+    {
+      "question": "¿Cuántos clientes hay por segmento en cada país?",
+      "reasoning": "Solo la tabla customers, agrupo por country y segment y cuento.",
+      "sql": "SELECT country, segment, COUNT(*) AS num_clientes FROM customers GROUP BY country, segment ORDER BY country, num_clientes DESC;"
+    },
+    {
+      "question": "¿Qué porcentaje de pedidos fue cancelado?",
+      "reasoning": "Cuento los pedidos con status 'cancelado' sobre el total de pedidos y multiplico por 100.",
+      "sql": "SELECT ROUND(100.0 * SUM(CASE WHEN status = 'cancelado' THEN 1 ELSE 0 END) / COUNT(*), 2) AS porcentaje_cancelados FROM orders;"
+    },
+    {
+      "question": "Lista los productos con stock menor a 20 unidades",
+      "reasoning": "Filtro products por stock < 20 y ordeno por stock ascendente.",
+      "sql": "SELECT product_name, category, stock FROM products WHERE stock < 20 ORDER BY stock ASC;"
+    },
+    {
+      "question": "¿Qué región tiene más pedidos?",
+      "reasoning": "Uno orders con stores para obtener la región, cuento pedidos por región y me quedo con la primera.",
+      "sql": "SELECT s.region, COUNT(*) AS num_pedidos FROM orders o JOIN stores s ON s.store_id = o.store_id GROUP BY s.region ORDER BY num_pedidos DESC LIMIT 1;"
+    }
+  ],
+  "router_examples": [
+    {"question": "¿Cuántos pedidos online hubo en marzo de 2024?", "route": "sql"},
+    {"question": "Dame el top 5 de clientes por gasto", "route": "sql"},
+    {"question": "¿Y en 2023?", "route": "sql"},
+    {"question": "¿Qué columnas tiene la tabla orders?", "route": "schema"},
+    {"question": "¿Qué significa unit_cost?", "route": "schema"},
+    {"question": "¿Cómo se relacionan productos y líneas de pedido?", "route": "schema"},
+    {"question": "Hola, ¿quién eres?", "route": "general"},
+    {"question": "Elimina los clientes de Lima", "route": "general"},
+    {"question": "¿Qué tiempo hace hoy?", "route": "general"}
+  ]
+}

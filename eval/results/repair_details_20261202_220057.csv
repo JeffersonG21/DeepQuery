@@ -1,0 +1,65 @@
+temperature,case_id,error_type,first_error,repaired,correct,repairs_used,final_sql,final_error,repair_latency_s
+0.0,fix_1054,1054 unknown column (falta un JOIN),Error MySQL 1054: Unknown column 'category' in 'field list',True,True,1,"SELECT p.category, ROUND(SUM(oi.quantity * oi.unit_price * (1 - oi.discount)), 2) AS ingresos
+FROM orders o
+JOIN order_items oi ON oi.order_id = o.order_id
+JOIN products p ON oi.product_id = p.product_id
+WHERE o.status = 'completado'
+GROUP BY p.category",,60.58
+0.0,fix_1052,1052 columna ambigua,Error MySQL 1052: Column 'order_id' in field list is ambiguous,True,True,1,"SELECT COUNT(DISTINCT o.order_id) AS pedidos
+FROM orders o
+JOIN order_items oi ON oi.order_id = o.order_id
+WHERE oi.discount > 0",,8.56
+0.0,fix_1055,1055 ONLY_FULL_GROUP_BY,Error MySQL 1055: Expression #2 of SELECT list is not in GROUP BY clause and contains nonaggregated column 'retail.orders.store_id' which is not functionally dependent on columns in GROUP BY clause; this is incompatible with sql_mode=only_full_group_by,True,True,1,"SELECT 
+  channel, 
+  COUNT(*) AS pedidos 
+FROM 
+  orders 
+GROUP BY 
+  channel",,6.61
+0.0,fix_1248,1248 subconsulta sin alias,Error MySQL 1248: Every derived table must have its own alias,False,False,3,"SELECT ROUND(AVG(o.n), 2) AS promedio 
+FROM (SELECT COUNT(*) AS n FROM orders o) AS t
+JOIN customers c ON o.customer_id = c.customer_id",Error MySQL 1054: Unknown column 'o.n' in 'field list',29.22
+0.0,fix_1064,1064 sintaxis (TOP en vez de LIMIT),"Error MySQL 1064: You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near '5 product_name, unit_price FROM products ORDER BY unit_price DESC' at line 1",False,False,3,"SELECT TOP 5 product_name, unit_price FROM products ORDER BY unit_price DESC","Error MySQL 1064: You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near '5 product_name, unit_price FROM products ORDER BY unit_price DESC' at line 1",18.77
+0.0,fix_1305,1305 función inexistente (strftime),Error MySQL 1370: execute command denied to user 'safesql_ro'@'%' for routine 'retail.strftime',True,True,1,"SELECT 
+  YEAR(order_date) AS anio, 
+  COUNT(*) AS pedidos 
+FROM 
+  orders 
+GROUP BY 
+  YEAR(order_date)",,8.31
+0.0,fix_1111,1111 agregado en WHERE,Error MySQL 1111: Invalid use of group function,True,True,1,"SELECT o.customer_id, COUNT(*) AS pedidos
+FROM orders o
+GROUP BY o.customer_id
+HAVING COUNT(*) > 10",,8.91
+0.4,fix_1054,1054 unknown column (falta un JOIN),Error MySQL 1054: Unknown column 'category' in 'field list',True,True,1,"SELECT p.category, ROUND(SUM(oi.quantity * oi.unit_price * (1 - oi.discount)), 2) AS ingresos 
+FROM orders o 
+JOIN order_items oi ON oi.order_id = o.order_id 
+JOIN products p ON oi.product_id = p.product_id 
+WHERE o.status = 'completado' 
+GROUP BY p.category",,23.52
+0.4,fix_1052,1052 columna ambigua,Error MySQL 1052: Column 'order_id' in field list is ambiguous,True,True,1,"SELECT COUNT(DISTINCT o.order_id) AS pedidos 
+FROM orders o 
+JOIN order_items oi ON oi.order_id = o.order_id 
+WHERE oi.discount > 0",,11.86
+0.4,fix_1055,1055 ONLY_FULL_GROUP_BY,Error MySQL 1055: Expression #2 of SELECT list is not in GROUP BY clause and contains nonaggregated column 'retail.orders.store_id' which is not functionally dependent on columns in GROUP BY clause; this is incompatible with sql_mode=only_full_group_by,True,True,1,"SELECT 
+  channel, 
+  COUNT(*) AS pedidos 
+FROM 
+  orders 
+GROUP BY 
+  channel",,22.47
+0.4,fix_1248,1248 subconsulta sin alias,Error MySQL 1248: Every derived table must have its own alias,False,False,3,"SELECT ROUND(AVG(o.n), 2) AS promedio
+FROM (SELECT COUNT(*) AS n FROM orders o WHERE o.status = 'completado') AS t
+JOIN customers c ON t.customer_id = c.customer_id",Error MySQL 1054: Unknown column 'o.n' in 'field list',38.99
+0.4,fix_1064,1064 sintaxis (TOP en vez de LIMIT),"Error MySQL 1064: You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near '5 product_name, unit_price FROM products ORDER BY unit_price DESC' at line 1",False,False,3,"SELECT TOP 5 product_name, unit_price FROM products ORDER BY unit_price DESC","Error MySQL 1064: You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near '5 product_name, unit_price FROM products ORDER BY unit_price DESC' at line 1",19.89
+0.4,fix_1305,1305 función inexistente (strftime),Error MySQL 1370: execute command denied to user 'safesql_ro'@'%' for routine 'retail.strftime',True,True,1,"SELECT 
+  YEAR(order_date) AS anio, 
+  COUNT(*) AS pedidos 
+FROM 
+  orders 
+GROUP BY 
+  YEAR(order_date)",,13.46
+0.4,fix_1111,1111 agregado en WHERE,Error MySQL 1111: Invalid use of group function,True,True,1,"SELECT o.customer_id, COUNT(*) AS pedidos
+FROM orders o
+GROUP BY o.customer_id
+HAVING COUNT(*) > 10",,8.66

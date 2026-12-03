@@ -1,0 +1,36 @@
+# Secretos (contraseñas de MySQL). Se sube solo .env.example
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Entornos virtuales
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Archivos temporales de LaTeX (se sube el .tex, no lo que genera al compilar)
+*.aux
+*.log
+*.out
+*.synctex.gz
+*.fdb_latexmk
+*.fls
+*.toc
+*.bbl
+*.blg
+
+# Editores y sistema operativo
+.vscode/
+.idea/
+.claude/
+.DS_Store
+Thumbs.db
+desktop.ini

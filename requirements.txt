@@ -1,0 +1,10 @@
+langchain>=0.3.0
+langchain-core>=0.3.0
+langchain-ollama>=0.3.0
+langgraph>=0.2.50
+pydantic>=2.7
+pandas>=2.1
+streamlit>=1.36
+pymysql>=1.1
+cryptography>=42.0
+python-dotenv>=1.0

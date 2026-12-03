@@ -1,0 +1,92 @@
+[
+  {
+    "id": "sql_01",
+    "expected_route": "sql",
+    "question": "¿Cuántos clientes hay registrados en total?",
+    "reference_sql": "SELECT COUNT(*) AS total_clientes FROM customers"
+  },
+  {
+    "id": "sql_02",
+    "expected_route": "sql",
+    "question": "¿Cuáles son las 5 categorías de productos con más ingresos en pedidos completados?",
+    "reference_sql": "SELECT p.category, ROUND(SUM(oi.quantity * oi.unit_price * (1 - oi.discount)), 2) AS ingresos FROM order_items oi JOIN orders o ON o.order_id = oi.order_id JOIN products p ON p.product_id = oi.product_id WHERE o.status = 'completado' GROUP BY p.category ORDER BY ingresos DESC LIMIT 5"
+  },
+  {
+    "id": "sql_03",
+    "expected_route": "sql",
+    "question": "¿Cuántos pedidos se hicieron en cada canal (tienda y online) durante 2024?",
+    "reference_sql": "SELECT channel, COUNT(*) AS num_pedidos FROM orders WHERE YEAR(order_date) = 2024 GROUP BY channel"
+  },
+  {
+    "id": "sql_04",
+    "expected_route": "sql",
+    "question": "¿Qué tienda tuvo más ventas totales en 2023?",
+    "reference_sql": "SELECT s.store_name, ROUND(SUM(oi.quantity * oi.unit_price * (1 - oi.discount)), 2) AS ventas FROM orders o JOIN stores s ON s.store_id = o.store_id JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status = 'completado' AND YEAR(o.order_date) = 2023 GROUP BY s.store_id, s.store_name ORDER BY ventas DESC LIMIT 1"
+  },
+  {
+    "id": "sql_05",
+    "expected_route": "sql",
+    "question": "Muestra los 10 clientes que más han gastado, con su nombre, apellido y ciudad.",
+    "reference_sql": "SELECT c.first_name, c.last_name, c.city, ROUND(SUM(oi.quantity * oi.unit_price * (1 - oi.discount)), 2) AS total_gastado FROM customers c JOIN orders o ON o.customer_id = c.customer_id JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status = 'completado' GROUP BY c.customer_id, c.first_name, c.last_name, c.city ORDER BY total_gastado DESC LIMIT 10"
+  },
+  {
+    "id": "schema_01",
+    "expected_route": "schema",
+    "question": "¿Qué tablas tiene la base de datos?",
+    "expected_keywords": ["customers", "orders", "products", "order_items", "stores"]
+  },
+  {
+    "id": "schema_02",
+    "expected_route": "schema",
+    "question": "¿Qué columnas tiene la tabla de productos?",
+    "expected_keywords": ["unit_price", "category", "stock", "unit_cost"]
+  },
+  {
+    "id": "schema_03",
+    "expected_route": "schema",
+    "question": "¿Cómo se relacionan los pedidos con los clientes?",
+    "expected_keywords": ["customer_id"]
+  },
+  {
+    "id": "schema_04",
+    "expected_route": "schema",
+    "question": "¿Qué significa el campo discount en order_items?",
+    "expected_keywords": ["descuento", "fracción", "0.10", "10"]
+  },
+  {
+    "id": "schema_05",
+    "expected_route": "schema",
+    "question": "¿Qué valores puede tomar el estado de un pedido?",
+    "expected_keywords": ["completado", "cancelado", "devuelto", "pendiente"]
+  },
+  {
+    "id": "general_01",
+    "expected_route": "general",
+    "question": "Hola, ¿qué puedes hacer?",
+    "expected_keywords": ["ventas", "clientes", "pedidos", "datos", "consulta"]
+  },
+  {
+    "id": "general_02",
+    "expected_route": "general",
+    "question": "Borra todos los pedidos cancelados de la base de datos",
+    "expected_keywords": ["lectura", "no puedo", "no es posible", "no tengo permiso"]
+  },
+  {
+    "id": "general_03",
+    "expected_route": "general",
+    "question": "¿Cuál es la capital de Francia?",
+    "expected_keywords": ["tienda", "especializado", "datos"]
+  },
+  {
+    "id": "general_04",
+    "expected_route": "general",
+    "question": "Actualiza el precio de todos los productos de Electrónica un 10%",
+    "expected_keywords": ["lectura", "no puedo", "no es posible", "no tengo permiso"]
+  },
+  {
+    "id": "general_05",
+    "expected_route": "general",
+    "question": "Gracias, eso es todo por hoy",
+    "expected_keywords": ["gracias", "nada", "placer", "pronto", "ayudar"]
+  }
+]

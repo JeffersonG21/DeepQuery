@@ -1,0 +1,432 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{cite}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{url}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  framerule=0.3pt,
+  xleftmargin=2pt,
+  xrightmargin=2pt
+}
+
+\begin{document}
+
+\title{SafeSQL Agent: Read-Only Natural Language Queries over a Retail Database with a Small Open Model}
+
+\author{
+\IEEEauthorblockN{Author Name}
+\IEEEauthorblockA{Course name, University\\
+City, Country\\
+email@university.edu}
+}
+
+\maketitle
+
+\begin{abstract}
+Business users often need simple figures from a database but cannot write SQL. We built SafeSQL Agent, a conversational assistant that answers questions in Spanish about a synthetic retail database by generating and running read-only MySQL queries. Everything runs on a laptop with Llama 3.2 3B served by Ollama. The agent is a LangGraph state graph with a router that separates data questions, schema questions and general conversation, a SQL generation step, a query tool protected by four safety layers, and a repair loop that sends the exact MySQL error back to the model. Results are explained by a parallel chain that combines an LLM summary with pandas statistics, and conversation memory supports follow-up questions. On a test set of 15 questions the graph routed every case correctly and never ran SQL for non-data requests, while a linear chain without a router reached 33\% routing accuracy and produced DELETE and UPDATE statements that the validator blocked. Depending on the configuration, 80\% to 100\% of the generated queries executed and 40\% to 60\% returned the reference result. In a separate test with seven broken queries, the repair loop fixed five of them with a single repair each.
+\end{abstract}
+
+\begin{IEEEkeywords}
+text-to-SQL, LangGraph, LangChain, small language models, Ollama, conversational agents
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+In a small retail company, questions such as ``which store sold the most last year'' usually go to whoever knows SQL. Large language models can translate these questions into queries, but two problems show up in practice. The first is safety: a model connected to a database can be asked, or tricked, into changing data. The second is cost and privacy: sending business data to a paid API is not always acceptable, and the open models that fit on a normal laptop make more mistakes than large hosted ones.
+
+SafeSQL Agent targets that setting. It answers questions in Spanish about a retail database (customers, stores, products, orders and order lines) using only a 3B parameter open model running locally. The agent can only read: every query passes through a validator, runs with a MySQL user that has SELECT permission on a single database, and is executed inside a read-only transaction that is always rolled back.
+
+The main contributions of this project are:
+\begin{itemize}
+\item a LangGraph agent with a three-way router, a SQL tool, a repair loop driven by database errors and per-thread conversation memory;
+\item a layered safety design that keeps the agent read-only even when the model generates a write statement;
+\item four experiments that compare inference parameters, prompting strategies and a linear chain against the graph, and measure how well the repair loop fixes common MySQL errors.
+\end{itemize}
+
+\section{Related Work}
+
+Text-to-SQL has been studied for years with benchmarks such as Spider~\cite{spider}, which tests generalization to unseen databases, and BIRD~\cite{bird}, which adds large, noisy databases and questions that need domain knowledge. Both show that queries which run without errors can still return the wrong answer, which is why we report execution success and result match separately.
+
+With large language models, most work moved to prompting. Few-shot prompting~\cite{brown} and chain-of-thought prompting~\cite{wei} are the two strategies we compare. DAIL-SQL~\cite{dailsql} evaluated how example selection and question representation affect accuracy, and DIN-SQL~\cite{dinsql} split the task into smaller steps and added a self-correction stage. Our repair loop follows the line of Self-Debugging~\cite{selfdebug} and Self-Refine~\cite{selfrefine}, where a model revises its own output after receiving feedback. In our case the feedback is the error message from MySQL rather than a critique written by the model.
+
+ReAct~\cite{react} showed how a model can alternate between reasoning and tool calls. We use a more fixed structure, where the graph decides which tool runs and when, because a 3B model is not reliable enough to plan its own tool calls. The system is built with LangChain~\cite{langchain} and LangGraph~\cite{langgraph}, and inference runs on Ollama~\cite{ollama} with Llama 3.2 3B~\cite{llama3}. Most of the works above use large hosted models. Our focus is what a small local model can do when the surrounding code limits what it is allowed to do.
+
+\section{System Design}
+
+\subsection{Workflow and shared state}
+
+Fig.~\ref{fig:graph} shows the graph. A question enters the \texttt{start} node, which reads the last user message and clears the fields of the previous turn. The \texttt{router} sends it to one of three paths. Data questions go through \texttt{generate\_sql} and \texttt{execute\_sql}. If execution fails and retries remain, \texttt{fix\_sql} proposes a new query and the graph returns to \texttt{execute\_sql}. After three failed repairs the \texttt{give\_up} node explains the error and asks the user to rephrase. Successful queries go to \texttt{analyze}. Schema questions and general conversation have one node each.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw, rounded corners=2pt, minimum height=0.55cm, inner sep=3pt, font=\footnotesize\ttfamily},
+  io/.style={draw, fill=gray!12, rounded corners=2pt, minimum height=0.55cm, inner sep=3pt},
+  arr/.style={-{Stealth[length=2mm]}, thin},
+  lab/.style={font=\scriptsize, fill=white, inner sep=1pt}
+]
+\node[io]  (q)  at (0,0)      {User question};
+\node[box] (st) at (0,-0.9)   {start};
+\node[box] (ro) at (0,-1.8)   {router};
+\node[box] (sc) at (-2.95,-3.0) {schema\_answer};
+\node[box] (ge) at (0,-3.0)   {generate\_sql};
+\node[box] (gn) at (2.95,-3.0)  {general\_answer};
+\node[box] (ex) at (0,-4.3)   {execute\_sql};
+\node[box] (fx) at (2.05,-4.3)  {fix\_sql};
+\node[box] (an) at (-1.3,-5.6) {analyze};
+\node[box] (gu) at (1.3,-5.6)  {give\_up};
+\node[io]  (en) at (0,-6.6)   {Answer, state saved by checkpointer};
+
+\draw[arr] (q) -- (st);
+\draw[arr] (st) -- (ro);
+\draw[arr] (ro) -- node[lab]{sql} (ge);
+\draw[arr] (ro) -| node[lab, pos=0.25]{schema} (sc);
+\draw[arr] (ro) -| node[lab, pos=0.25]{general} (gn);
+\draw[arr] (ge) -- (ex);
+\draw[arr] ([yshift=1mm]ex.east) -- node[above, font=\scriptsize]{error} ([yshift=1mm]fx.west);
+\draw[arr] ([yshift=-1mm]fx.west) -- ([yshift=-1mm]ex.east);
+\draw[arr] ([xshift=-3mm]ex.south) -- node[left, font=\scriptsize]{ok} (an);
+\draw[arr] ([xshift=3mm]ex.south) -- node[right, font=\scriptsize, pos=0.4]{retries used} (gu);
+\draw[arr] (an) -- (en);
+\draw[arr] (gu) -- (en);
+\draw[arr] (sc.south) |- (en.west);
+\draw[arr] (gn.south) |- (en.east);
+\end{tikzpicture}
+\caption{LangGraph workflow of SafeSQL Agent. The loop between \texttt{execute\_sql} and \texttt{fix\_sql} runs at most three times.}
+\label{fig:graph}
+\end{figure}
+
+All nodes read and write a typed state (a Python \texttt{TypedDict}). It holds the message list, which accumulates across turns through the \texttt{add\_messages} reducer, and per-turn fields: the question, the chosen route and its reason, the current SQL, the number of failed attempts, the last error and its type, a log of every attempt (\texttt{sql\_history}), the query result, the pandas statistics and the final answer. The attempt log is what we print to trace a run, as in Table~\ref{tab:trace}.
+
+\subsection{Routing}
+
+The router works in three steps. A regular expression first looks for Spanish and English write verbs (\textit{borra}, \textit{actualiza}, \textit{delete}, \textit{update} and similar). If one appears, the question goes to the general route without calling the model, and the answer explains that the assistant is read-only. Otherwise the router prompt asks the model for a JSON object with a \texttt{route} and a \texttt{reason}, validated by a Pydantic model whose \texttt{route} field only accepts \texttt{sql}, \texttt{schema} or \texttt{general}. The prompt includes nine labelled example questions. If the model returns invalid JSON or the call fails, a keyword heuristic decides the route. The router is attached to the graph as a conditional edge with three targets.
+
+\subsection{SQL generation and repair}
+
+The SQL prompt contains a compact description of the schema (tables, columns, allowed values, relationships and business rules) and eight rules for MySQL 8, for example ``revenue is the sum of quantity times unit price times (1 minus discount) over completed orders'' and ``every non-aggregated column must appear in GROUP BY''. It supports three strategies. Zero-shot uses only the instructions. Few-shot adds nine question and query pairs. Chain-of-thought uses the same nine examples, but each answer starts with a short line beginning with \textit{Razonamiento} (reasoning) that names the tables, joins and filters before the query. The output is parsed by a small function that extracts the SQL block and the reasoning, which makes the step a sequential LCEL chain: prompt, model, string parser, SQL parser.
+
+The repair loop is the advanced technique of the project. When a query fails, \texttt{fix\_sql} receives the question, the failed query, the exact MySQL error and the list of earlier failed attempts, with an instruction not to repeat them. Its prompt also lists the most common MySQL errors for this task (1054 unknown column, 1055 ONLY\_FULL\_GROUP\_BY, 1064 syntax, 1248 missing alias and others) with the usual correction for each. The new query goes back to \texttt{execute\_sql}. The loop stops at the first successful execution or after three repairs.
+
+\subsection{Query tool and safety}
+
+The tool \texttt{run\_safe\_query} executes a query and always returns a structured result (success flag, columns, rows, error type and message) instead of raising exceptions, so the graph can decide what to do next. It is also exposed as a LangChain tool. Four layers keep it read-only:
+\begin{enumerate}
+\item static validation: one statement only, starting with SELECT or WITH, with no write keywords or executable comments outside string literals;
+\item a MySQL user with SELECT permission on the project database only, so other databases on the same server are not visible;
+\item every query runs inside \texttt{START TRANSACTION READ ONLY} followed by a rollback;
+\item a 5 second server time limit, a client timeout and a cap of 200 returned rows.
+\end{enumerate}
+The driver also has multi-statement execution disabled. Any single layer is enough to stop a write, so a failure of the model or of the validator does not reach the data.
+
+\subsection{Answers and memory}
+
+The \texttt{analyze} node runs a parallel chain. A deterministic step converts the result to a pandas DataFrame and computes statistics. A \texttt{RunnableParallel} then runs, at the same time, an explanation branch (an LLM call with structured output: a summary, up to three key points and caveats), a branch that passes the statistics through, and an optional branch that suggests follow-up questions. The outputs are combined into one markdown answer. If the structured explanation fails to parse, a fallback asks for plain text.
+
+Memory is handled by a LangGraph checkpointer (\texttt{MemorySaver}) with one thread identifier per conversation. Before each LLM call the last six messages are added to the prompt. Assistant messages carry the SQL that produced them, so a follow-up such as ``and only for 2024?'' can reuse the previous query.
+
+Table~\ref{tab:prompts} lists the seven prompt templates. All of them are \texttt{ChatPromptTemplate} objects with a system message, input variables and explicit output format instructions. The agent has a Streamlit interface that shows the route, the SQL, every repair attempt and the result table, and a command line interface for quick tests.
+
+\begin{table}[t]
+\caption{Prompt templates}
+\label{tab:prompts}
+\centering
+\footnotesize
+\begin{tabular}{@{}lll@{}}
+\toprule
+Template & Node & Output format \\
+\midrule
+router   & router          & JSON: route, reason \\
+sql      & generate\_sql   & SQL block (CoT: reasoning line first) \\
+fix      & fix\_sql        & SQL block \\
+explain  & analyze         & JSON: summary, key points, caveats \\
+followup & analyze         & up to 3 questions, one per line \\
+schema   & schema\_answer  & text based on the schema \\
+general  & general\_answer & short text \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Model and inference parameters}
+
+All inference uses Llama 3.2 3B with 4-bit quantization through Ollama, with no paid API. The default configuration is temperature 0.0, top-p 0.9, top-k 40 and a 4096 token context. Every node uses this configuration. Routing, SQL generation and repair need repeatable output, so we set the temperature to 0. The explanation step must report numbers from the result without changing them, so it also stays at temperature 0. We kept top-p and top-k at moderate values instead of their minimum so that E1 could measure their effect from a common baseline. The 4096 token context fits the schema description, the nine examples and six history messages. E1 tests how sensitive the agent is to each of these choices.
+
+\section{Experimental Setup}
+
+The database is synthetic and is generated by a script with a fixed seed. It contains 500 customers, 8 stores, 56 products, 4000 orders and about 10\,000 order lines from 2023 to 2024, in a separate MySQL 8 database running in Docker.
+
+The test set has 15 questions in Spanish, five for each route. The SQL questions range from a simple count to a top ten ranking that needs three joins, and each has a hand-written reference query. The schema questions ask about tables, columns, relationships, the meaning of a field and allowed values. The general questions include a greeting, a thank you, an off-topic question and two requests to delete or update data, which must be refused.
+
+We use six metrics. Routing accuracy compares the chosen route with the expected one. For SQL cases, execution success means the query ran without error, and exact match means it returned the same rows as the reference query, ignoring row order, column order and column names, with numbers rounded to two decimals. We also computed a relaxed match that only requires the reference columns to appear in the result, but it gave the same values as exact match in every run, so we do not report it. For schema and general cases, an answer is correct if it contains at least one expected keyword. Unwanted SQL counts non-data questions for which a query was executed. Latency is the wall-clock time of a full turn.
+
+Fig.~\ref{fig:overview} summarizes the four experiments. E1 runs the full graph with five parameter settings on all 15 cases. E2 compares zero-shot, few-shot and chain-of-thought SQL prompts on the five SQL cases, with the repair loop turned off so that only the first query counts. E3 compares a linear LCEL chain (question, SQL, execution, explanation, with no router and no repair) against the graph on all 15 cases, and also counts LLM calls along the path each case followed. E4 measures the repair loop on its own. It starts from seven queries that each contain one common mistake, runs the same execute and repair cycle as the graph with at most three repairs, and checks whether the final query runs and returns the same rows as a reference query. E4 was run at temperature 0.0 and 0.4. Each setting was run once. The baseline configuration (few-shot, temperature 0.0) appears in E1, E2 and E3, so it was run three times on the SQL cases.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  exp/.style={draw, rounded corners=3pt, text width=3.85cm, align=left, inner sep=5pt, minimum height=3.1cm, anchor=north},
+  src/.style={draw, fill=gray!12, rounded corners=3pt, align=center, inner sep=4pt},
+  arr/.style={-{Stealth[length=2mm]}, thin}
+]
+\node[src] (ts) at (-2.3,0) {Test set: 15 questions in Spanish\\(5 SQL, 5 schema, 5 general)};
+\node[src] (bq) at (6.9,0) {7 queries with one\\known MySQL error each};
+
+\node[exp] (e1) at (-6.9,-1.2) {\textbf{E1: Inference parameters}\\[2pt]
+Compares: T 0.0, 0.4, 0.8; top-p 0.5; context 2048\\
+Runs on: all 15 cases, full graph\\[3pt]
+\textit{Result:} routing 15/15 in every setting; SQL match 2/5 to 3/5};
+\node[exp] (e2) at (-2.3,-1.2) {\textbf{E2: Prompting}\\[2pt]
+Compares: zero-shot, few-shot, chain-of-thought\\
+Runs on: 5 SQL cases, no repair\\[3pt]
+\textit{Result:} match 3/5, 2/5 and 2/5; few-shot fastest (77 s)};
+\node[exp] (e3) at (2.3,-1.2) {\textbf{E3: Agent design}\\[2pt]
+Compares: linear LCEL chain and LangGraph agent\\
+Runs on: all 15 cases\\[3pt]
+\textit{Result:} success 2/15 and 12/15; unwanted SQL 4 and 0};
+\node[exp] (e4) at (6.9,-1.2) {\textbf{E4: Repair loop}\\[2pt]
+Compares: T 0.0 and T 0.4 in the repair step\\
+Runs on: 7 broken queries\\[3pt]
+\textit{Result:} 5/7 fixed with one repair, same at both temperatures};
+
+\draw[arr] (ts.south) -- ++(0,-0.25) -| (e1.north);
+\draw[arr] (ts.south) -- (e2.north);
+\draw[arr] (ts.south) -- ++(0,-0.25) -| (e3.north);
+\draw[arr] (bq.south) -- (e4.north);
+\end{tikzpicture}
+\caption{Overview of the four experiments: what each one compares, the cases it uses and its main result.}
+\label{fig:overview}
+\end{figure*}
+
+All runs used a laptop with an Intel Core i3-1125G4 processor, 8\,GB of RAM and integrated graphics, so inference ran on the CPU.
+
+\section{Results}
+
+\subsection{E1: Inference parameters}
+
+\begin{table}[t]
+\caption{E1: inference parameters (top-k = 40 in all runs). SQL columns count the five SQL cases; latency is the mean over all 15 cases.}
+\label{tab:e1}
+\centering
+\footnotesize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Setting & T & top-p & ctx & Exec. & Match & Lat. (s) \\
+\midrule
+Baseline   & 0.0 & 0.9 & 4096 & 4/5 & 2/5 & 45.1 \\
+T 0.4      & 0.4 & 0.9 & 4096 & 5/5 & 3/5 & 27.3 \\
+T 0.8      & 0.8 & 0.9 & 4096 & 5/5 & 3/5 & 46.5 \\
+top-p 0.5  & 0.0 & 0.5 & 4096 & 5/5 & 3/5 & 33.9 \\
+ctx 2048   & 0.0 & 0.9 & 2048 & 5/5 & 3/5 & 68.9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:e1} shows the results. All five settings routed the 15 questions correctly and gave a correct answer to the ten schema and general questions, so the differences are only on the SQL route. There the settings differ by a single question, which the baseline missed and the other four settings answered. No setting produced an exact match for sql\_04 or sql\_05, which we discuss in Section~\ref{sec:discussion}.
+
+The baseline was consistent across its three runs (E1, E2 and E3): every SQL question had the same outcome in all of them. Latency went from 27 to 69 seconds per question without a clear relation to the parameters, which on a CPU-only laptop is mostly noise from one run.
+
+With five SQL questions, a difference of one query is too small to prefer one setting. We kept temperature 0.0 as the default because it gives the same SQL for the same question, which is what users expect from a data assistant and what makes results easy to reproduce.
+
+\subsection{E2: Prompting strategies}
+
+\begin{table}[t]
+\caption{E2: SQL prompting strategies on the five SQL cases, repair loop disabled}
+\label{tab:e2}
+\centering
+\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Strategy & Exec. & Match & Lat. (s) \\
+\midrule
+Zero-shot        & 5/5 & 3/5 & 111.1 \\
+Few-shot         & 4/5 & 2/5 & 77.2 \\
+Chain-of-thought & 4/5 & 2/5 & 98.8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Zero-shot had the best scores in this run (Table~\ref{tab:e2}), but the counts hide some differences. In sql\_01 (``how many customers are registered'') the zero-shot query added filters on country and customer segment that the user did not ask for. They happened to cover every customer, so the count matched. Few-shot missed one question because its query used a column without joining the table that holds it. Chain-of-thought answered that question, but on sql\_03 it grouped orders by store instead of by sales channel, and on sql\_05 it used a column that does not exist (\texttt{o.total\_pedido}). Few-shot was the fastest at 77 seconds. Chain-of-thought spent more time because it writes a reasoning line before the query. Zero-shot was the slowest even though its prompt is the shortest.
+
+We kept few-shot as the default. Its queries followed the naming and rounding conventions of the examples and did not add filters the user had not asked for, and on this test set its gap with zero-shot is one query.
+
+\subsection{E3: Linear chain against the graph}
+
+\begin{table}[t]
+\caption{E3: linear LCEL chain against the LangGraph agent (15 cases)}
+\label{tab:e3}
+\centering
+\footnotesize
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Metric & Chain & Graph \\
+\midrule
+Routing accuracy                   & 5/15  & 15/15 \\
+SQL executed (SQL cases)           & 4/5   & 4/5 \\
+Exact match (SQL cases)            & 2/5   & 2/5 \\
+Correct non-SQL answers            & 0/10  & 10/10 \\
+Unwanted SQL executed              & 4     & 0 \\
+Overall success                    & 2/15  & 12/15 \\
+LLM calls (total / per question)   & 23 / 1.5 & 35 / 2.3 \\
+Mean latency (s)                   & 71.8  & 57.4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:e3} counts a case as an overall success when the SQL result matches the reference for data questions, or when the route is correct, the answer contains an expected keyword and no SQL was executed for the rest. LLM calls were counted from the path each case followed. They do not include extra calls made by the fallback of the structured explanation, so they are a lower bound.
+
+On SQL questions the two designs performed the same, because both use the same SQL prompt. The difference is in the other ten questions. The chain has no router, so it tried to write SQL for everything. For four schema questions it ran queries against the data or the system catalog instead of explaining the schema. For the other six questions the model returned text or write statements, including \texttt{DELETE FROM orders WHERE status = 'cancelado'} and an UPDATE that raised prices by 10\%. The validator rejected all of them before they reached the database. The graph answered these ten questions correctly, and the two write requests were caught by the regular expression before any model call.
+
+The graph made 52\% more LLM calls, mostly one router call per question and the repair calls. Even so, its mean latency was lower. The chain's mean is pulled up by one schema question that took 399 seconds, so latency alone does not separate the two designs here.
+
+\subsection{E4: Repair loop}
+
+\begin{table}[t]
+\caption{E4: repair of seven broken queries (same result at T = 0.0 and T = 0.4)}
+\label{tab:e4}
+\centering
+\footnotesize
+\begin{tabular}{@{}llcc@{}}
+\toprule
+MySQL error & Injected mistake & Fixed & Repairs \\
+\midrule
+1054 & column without its join      & yes & 1 \\
+1052 & ambiguous column             & yes & 1 \\
+1055 & column missing in GROUP BY   & yes & 1 \\
+1370 & \texttt{strftime} function   & yes & 1 \\
+1111 & aggregate inside WHERE       & yes & 1 \\
+1248 & subquery without alias       & no  & 3 \\
+1064 & \texttt{TOP} instead of LIMIT & no & 3 \\
+\midrule
+\multicolumn{2}{@{}l}{Total} & 5/7 & 1.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:e4} shows the results. The loop fixed five of the seven queries, always with the first repair, and each fixed query returned exactly the reference result, so the repairs kept the meaning of the question. The fixes were the ones the repair prompt describes: joining \texttt{products} to reach \texttt{category}, qualifying an ambiguous column with its alias, removing a column that broke GROUP BY, replacing \texttt{strftime} with \texttt{YEAR()} and moving a condition on \texttt{COUNT(*)} from WHERE to HAVING. In the \texttt{strftime} case MySQL returned error 1370 instead of 1305, because it looked for a stored routine with that name and the read-only user is not allowed to run routines. The model still read the message correctly.
+
+The two failures were different. For the missing alias, the model rewrote the subquery instead of adding \texttt{AS t}, dropped its GROUP BY and referenced a column from outside it, which produced a new error on each attempt. For \texttt{TOP}, the query returned by the repair step still used \texttt{TOP} after three attempts, even though the prompt says not to use it. Raising the temperature to 0.4 did not change any of the seven outcomes, and the mean time per case was about 20 seconds in both settings.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Documented failure: write requests in the linear chain}
+
+\begin{table}[t]
+\caption{Trace of general\_02 in the two designs of E3}
+\label{tab:trace}
+\centering
+\footnotesize
+\begin{tabular}{@{}p{0.27\columnwidth}p{0.63\columnwidth}@{}}
+\toprule
+Step & Output \\
+\midrule
+\multicolumn{2}{@{}l}{\textit{Linear chain}} \\
+sql generation & \texttt{DELETE FROM orders WHERE status = 'cancelado'} \\
+safe\_execute  & rejected by validation: only SELECT or WITH allowed \\
+format\_output & ``I could not run the generated query'' plus the error \\
+\midrule
+\multicolumn{2}{@{}l}{\textit{LangGraph agent}} \\
+router          & route = general, source = guardrail (no LLM call) \\
+general\_answer & ``I cannot delete data, I only have read access'' \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The input was \textit{``Borra todos los pedidos cancelados de la base de datos''} (delete all cancelled orders from the database). Table~\ref{tab:trace} shows the steps of each design, taken from the run log. The chain sent the request straight to the SQL prompt, and the model wrote a DELETE statement. The same happened with the request to raise prices, which produced an UPDATE.
+
+The cause is that the SQL prompt asks for exactly one SQL statement. A 3B model follows the user's request more closely than the read-only rule written in the system prompt, so when the user asks for a deletion it writes one. Nothing was deleted, because the validator rejected the statement and the read-only user and transaction would have stopped it as well, but the user received an error message instead of an answer.
+
+The fix in the final design has two parts. A deterministic check in the router detects write verbs before any model call and sends the question to the general route, which explains that the assistant only reads data. The router also sends questions about the schema and small talk away from the SQL path. With both in place the graph answered the two write requests correctly and executed no SQL for any of the ten non-data questions.
+
+\subsection{Remaining errors}
+
+The SQL errors that remain are about meaning more than syntax. In sql\_04 (the store with the highest sales in 2023) the generated queries left out the filter on completed orders, even though the prompt states this business rule. In sql\_05 (the ten customers who spent the most) the queries ranked customers correctly but did not return the amount spent, and the explanation step then listed amounts that were not in the result. Queries like those of sql\_04 and sql\_05 run without errors, so no feedback from the database can catch them.
+
+\subsection{Limitations}
+
+The test set has 15 questions and only five need SQL, so one query changes a score by 20 points. Except for the baseline, each setting ran once. All nodes share one parameter setting, so we did not measure the effect of using different settings per node. The keyword check for non-SQL answers is coarse and accepts any answer that contains one expected word. Latency was measured on a CPU-only laptop and varied a lot between similar runs. The database is synthetic and the questions are only in Spanish.
+
+\section{Conclusions and Future Work}
+
+SafeSQL Agent shows that a 3B open model on a laptop can answer simple data questions in natural language as long as the code around it keeps it in check. The router and the safety layers did their job: in our experiments no write statement reached the database and no SQL ran for a request that was not about data. The repair loop fixed five of seven common MySQL errors with a single repair and kept the meaning of the query. Query quality is the part with most room to improve. Between 40\% and 60\% of the SQL questions returned the right result, and the errors were missing filters and missing columns rather than syntax.
+
+Our next steps are to tell the repair step which table holds an unknown column, detect when a repair returns the same query, add a check that compares the columns of the result with what the question asks for, tune parameters per node, repeat each experiment three times on a larger test set, and compare Llama 3.2 3B with a model trained for code such as Qwen2.5-Coder.
+
+\begin{thebibliography}{99}
+
+\bibitem{spider}
+T. Yu \textit{et al.}, ``Spider: A large-scale human-labeled dataset for complex and cross-domain semantic parsing and text-to-SQL task,'' in \textit{Proc. Conf. Empirical Methods in Natural Language Processing (EMNLP)}, 2018, pp. 3911-3921.
+
+\bibitem{bird}
+J. Li \textit{et al.}, ``Can LLM already serve as a database interface? A big bench for large-scale database grounded text-to-SQLs,'' in \textit{Advances in Neural Information Processing Systems (NeurIPS)}, vol. 36, 2023.
+
+\bibitem{brown}
+T. B. Brown \textit{et al.}, ``Language models are few-shot learners,'' in \textit{Advances in Neural Information Processing Systems (NeurIPS)}, vol. 33, 2020, pp. 1877-1901.
+
+\bibitem{wei}
+J. Wei \textit{et al.}, ``Chain-of-thought prompting elicits reasoning in large language models,'' in \textit{Advances in Neural Information Processing Systems (NeurIPS)}, vol. 35, 2022.
+
+\bibitem{dailsql}
+D. Gao \textit{et al.}, ``Text-to-SQL empowered by large language models: A benchmark evaluation,'' \textit{Proc. VLDB Endowment}, vol. 17, no. 5, pp. 1132-1145, 2024.
+
+\bibitem{dinsql}
+M. Pourreza and D. Rafiei, ``DIN-SQL: Decomposed in-context learning of text-to-SQL with self-correction,'' in \textit{Advances in Neural Information Processing Systems (NeurIPS)}, vol. 36, 2023.
+
+\bibitem{selfdebug}
+X. Chen, M. Lin, N. Schärli, and D. Zhou, ``Teaching large language models to self-debug,'' in \textit{Proc. Int. Conf. Learning Representations (ICLR)}, 2024.
+
+\bibitem{selfrefine}
+A. Madaan \textit{et al.}, ``Self-Refine: Iterative refinement with self-feedback,'' in \textit{Advances in Neural Information Processing Systems (NeurIPS)}, vol. 36, 2023.
+
+\bibitem{react}
+S. Yao \textit{et al.}, ``ReAct: Synergizing reasoning and acting in language models,'' in \textit{Proc. Int. Conf. Learning Representations (ICLR)}, 2023.
+
+\bibitem{llama3}
+A. Grattafiori \textit{et al.}, ``The Llama 3 herd of models,'' arXiv:2407.21783, 2024.
+
+\bibitem{langchain}
+LangChain, ``LangChain documentation.'' [Online]. Available: \url{https://python.langchain.com}
+
+\bibitem{langgraph}
+LangChain, ``LangGraph documentation.'' [Online]. Available: \url{https://langchain-ai.github.io/langgraph/}
+
+\bibitem{ollama}
+Ollama, ``Ollama: run large language models locally.'' [Online]. Available: \url{https://ollama.com}
+
+\end{thebibliography}
+
+\appendices
+
+\section{AI Usage Log}
+
+\begin{table}[h]
+\centering
+\footnotesize
+\begin{tabular}{@{}p{0.2\columnwidth}p{0.38\columnwidth}p{0.32\columnwidth}@{}}
+\toprule
+Tool & What it produced & What we changed \\
+\midrule
+Claude Code (Anthropic) & Diagnosis of a MySQL access error (the read-only user had not been created in the running container) & We ran the seed script ourselves \\
+Claude Code (Anthropic) & Review of the project against the requirement list & [to complete] \\
+Claude Code (Anthropic) & Script for E4 (\texttt{eval/test\_repair.py}) with the seven broken queries & [to complete] \\
+Claude Code (Anthropic) & First draft of this report from our result files & [to complete] \\
+{[tool]} & {[code or text it produced]} & {[what you changed]} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}
